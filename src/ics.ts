@@ -36,6 +36,102 @@ function formatUtc(dtIso: string): string {
   return `${YYYY}${MM}${DD}T${HH}${mm}${ss}Z`;
 }
 
+type StoredRecurrenceRule = {
+  frequency: number;
+  interval: number;
+  byWeekday: number[] | null;
+  byNWeekday: Array<{ n: number; day: number }> | null;
+  byMonth: number[] | null;
+  byMonthDay: number[] | null;
+  byYearDay: number[] | null;
+  count: number | null;
+  endTimestamp: number | null;
+};
+
+function parseRecurrenceRule(json: string | null): StoredRecurrenceRule | null {
+  if (!json) return null;
+
+  try {
+    const parsed = JSON.parse(json) as StoredRecurrenceRule;
+    if (typeof parsed?.frequency !== "number") return null;
+    if (typeof parsed?.interval !== "number") return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function toIcsWeekday(day: number): string | null {
+  switch (day) {
+    case 0:
+      return "MO";
+    case 1:
+      return "TU";
+    case 2:
+      return "WE";
+    case 3:
+      return "TH";
+    case 4:
+      return "FR";
+    case 5:
+      return "SA";
+    case 6:
+      return "SU";
+    default:
+      return null;
+  }
+}
+
+function toRrule(rule: StoredRecurrenceRule | null): string | null {
+  if (!rule) return null;
+
+  let freq: string | null = null;
+  switch (rule.frequency) {
+    case 0:
+      freq = "YEARLY";
+      break;
+    case 1:
+      freq = "MONTHLY";
+      break;
+    case 2:
+      freq = "WEEKLY";
+      break;
+    case 3:
+      freq = "DAILY";
+      break;
+    default:
+      return null;
+  }
+
+  const parts: string[] = [`FREQ=${freq}`];
+
+  if (rule.interval > 1) parts.push(`INTERVAL=${rule.interval}`);
+  if (rule.count && rule.count > 0) parts.push(`COUNT=${rule.count}`);
+  if (rule.endTimestamp) parts.push(`UNTIL=${formatUtc(new Date(rule.endTimestamp).toISOString())}`);
+
+  if (rule.byNWeekday?.length) {
+    const byDay = rule.byNWeekday
+      .map((item) => {
+        const day = toIcsWeekday(item.day);
+        if (!day) return null;
+        return `${item.n}${day}`;
+      })
+      .filter((v): v is string => Boolean(v));
+    if (byDay.length) parts.push(`BYDAY=${byDay.join(",")}`);
+  } else if (rule.byWeekday?.length) {
+    const byDay = rule.byWeekday
+      .map(toIcsWeekday)
+      .filter((v): v is string => Boolean(v));
+    if (byDay.length) parts.push(`BYDAY=${byDay.join(",")}`);
+  }
+
+  if (rule.byMonth?.length) parts.push(`BYMONTH=${rule.byMonth.join(",")}`);
+  if (rule.byMonthDay?.length) parts.push(`BYMONTHDAY=${rule.byMonthDay.join(",")}`);
+  if (rule.byYearDay?.length) parts.push(`BYYEARDAY=${rule.byYearDay.join(",")}`);
+
+  return parts.join(";");
+}
+
 export function buildIcs(params: {
   events: StoredEvent[];
   prodId: string;
@@ -59,6 +155,7 @@ export function buildIcs(params: {
     const dtstamp = formatUtc(e.updated_at);
     const dtstart = formatUtc(e.start_time);
     const dtend = e.end_time ? formatUtc(e.end_time) : null;
+    const rrule = toRrule(parseRecurrenceRule(e.recurrence_rule));
 
     lines.push("BEGIN:VEVENT");
     lines.push(`UID:${uid}`);
@@ -68,6 +165,7 @@ export function buildIcs(params: {
     if (e.location) lines.push(`LOCATION:${icsEscape(e.location)}`);
     lines.push(`DTSTART:${dtstart}`);
     if (dtend) lines.push(`DTEND:${dtend}`);
+    if (rrule) lines.push(`RRULE:${rrule}`);
 
     if (e.status === "CANCELLED") {
       lines.push("STATUS:CANCELLED");
@@ -75,7 +173,9 @@ export function buildIcs(params: {
       lines.push("STATUS:CONFIRMED");
     }
 
-    if (baseEventUrl) {
+    if (e.event_url) {
+      lines.push(`URL:${icsEscape(e.event_url)}`);
+    } else if (baseEventUrl) {
       lines.push(`URL:${icsEscape(`${baseEventUrl.replace(/\/$/, "")}/events/${e.id}`)}`);
     }
 

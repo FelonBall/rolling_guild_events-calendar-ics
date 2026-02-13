@@ -4,8 +4,8 @@ import { buildIcs } from "./ics.js";
 import { createDiscordSync } from "./discord.js";
 
 const {
-  DISCORD_TOKEN,
-  GUILD_ID,
+  DISCORD_TOKEN: rawDiscordToken,
+  GUILD_ID: rawGuildId,
   PORT = "8080",
   DB_PATH = "/data/events.sqlite",
   CALENDAR_NAME = "Discord Scheduled Events",
@@ -13,9 +13,15 @@ const {
   ICS_TOKEN // optional shared secret
 } = process.env;
 
+const DISCORD_TOKEN = rawDiscordToken?.trim();
+const GUILD_ID = rawGuildId?.trim();
+
 if (!DISCORD_TOKEN) throw new Error("Missing DISCORD_TOKEN");
 if (!GUILD_ID) throw new Error("Missing GUILD_ID");
 if (!UID_DOMAIN) throw new Error("Missing UID_DOMAIN");
+
+const discordToken: string = DISCORD_TOKEN;
+const guildId: string = GUILD_ID;
 
 const db = openDb(DB_PATH);
 
@@ -48,15 +54,42 @@ app.listen(Number(PORT), () => {
   console.log(`[http] listening on :${PORT}`);
 });
 
-const sync = createDiscordSync({
-  token: DISCORD_TOKEN,
-  guildId: GUILD_ID,
-  db,
-  resyncMinutes: 10,
-  log: console.log
-});
+function sleep(ms: number) {
+  return new Promise<void>((resolve) => setTimeout(resolve, ms));
+}
 
-sync.start().catch((err) => {
-  console.error("[discord] failed to start", err);
-  process.exit(1);
-});
+function retryDelayMs(attempt: number): number {
+  const exponential = Math.min(60_000, 5_000 * 2 ** Math.max(0, attempt - 1));
+  const jitter = Math.floor(Math.random() * 1_000);
+  return exponential + jitter;
+}
+
+async function startDiscordWithRetry() {
+  let attempt = 0;
+
+  while (true) {
+    attempt += 1;
+    const sync = createDiscordSync({
+      token: discordToken,
+      guildId,
+      db,
+      resyncMinutes: 15,
+      log: console.log
+    });
+
+    try {
+      await sync.start();
+      console.log("[discord] sync connected");
+      return;
+    } catch (err) {
+      const delay = retryDelayMs(attempt);
+      console.error(
+        `[discord] failed to start (attempt ${attempt}), retrying in ${delay}ms`,
+        err
+      );
+      await sleep(delay);
+    }
+  }
+}
+
+void startDiscordWithRetry();

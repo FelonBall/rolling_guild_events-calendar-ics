@@ -1,29 +1,39 @@
-app = "discord-events-ics"
-primary_region = "arn"
+# fly.toml app configuration file generated for discord-events-ics on 2026-02-13T16:34:59+01:00
+#
+# See https://fly.io/docs/reference/configuration/ for information about how to use this file.
+#
+
+app = 'discord-events-ics'
+primary_region = 'arn'
 
 [build]
-  dockerfile = "Dockerfile"
+  dockerfile = 'Dockerfile'
 
 [env]
-  PORT = "8080"
-  DB_PATH = "/data/events.sqlite"
-  CALENDAR_NAME = "Project Discord Events"
-  UID_DOMAIN = "discord-events-ics.fly.dev"
+  CALENDAR_NAME = 'Project Discord Events'
+  DB_PATH = '/data/events.sqlite'
+  PORT = '8080'
+  UID_DOMAIN = 'discord-events-ics.fly.dev'
 
 [[mounts]]
-  source = "data"
-  destination = "/data"
+  source = 'data'
+  destination = '/data'
 
 [http_service]
   internal_port = 8080
   force_https = true
-  auto_stop_machines = false
+  auto_stop_machines = 'off'
   auto_start_machines = true
   min_machines_running = 1
 
   [[http_service.checks]]
-    interval = "15s"
-    timeout = "2s"
-    grace_period = "10s"
-    method = "GET"
-    path = "/healthz"
+    interval = '15s'
+    timeout = '2s'
+    grace_period = '10s'
+    method = 'GET'
+    path = '/healthz'
+
+[[vm]]
+  memory = '1gb'
+  cpus = 1
+  memory_mb = 1024
