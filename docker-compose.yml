@@ -1,0 +1,20 @@
+services:
+  app:
+    build: .
+    container_name: discord-events-ics
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    environment:
+      DISCORD_TOKEN: ${DISCORD_TOKEN}
+      GUILD_ID: ${GUILD_ID}
+      UID_DOMAIN: ${UID_DOMAIN:-localhost}
+      DB_PATH: /data/events.sqlite
+      PORT: "8080"
+      CALENDAR_NAME: ${CALENDAR_NAME:-Discord Scheduled Events}
+      ICS_TOKEN: ${ICS_TOKEN:-}
+    volumes:
+      - discord-events-data:/data
+
+volumes:
+  discord-events-data:

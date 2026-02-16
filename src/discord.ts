@@ -25,17 +25,11 @@ function toDescription(evt: GuildScheduledEvent): string | null {
   return desc && desc.length ? desc : null;
 }
 
-function toStatus(evt: GuildScheduledEvent): "CONFIRMED" | "CANCELLED" {
-  // Keep cancelled events marked as cancelled in ICS output.
-  // Completed events remain confirmed historical entries.
-  if (evt.status === GuildScheduledEventStatus.Canceled) return "CANCELLED";
-  return "CONFIRMED";
-}
-
 function toRecurrenceRuleJson(rule: GuildScheduledEventRecurrenceRule | null): string | null {
   if (!rule) return null;
 
   return JSON.stringify({
+    startTimestamp: rule.startTimestamp,
     frequency: rule.frequency,
     interval: rule.interval,
     byWeekday: rule.byWeekday,
@@ -62,8 +56,14 @@ export function createDiscordSync(params: {
   });
 
   async function upsertFromEvent(evt: GuildScheduledEvent) {
+    if (evt.status === GuildScheduledEventStatus.Canceled) {
+      db.deleteEvent(evt.id);
+      return;
+    }
+
     const start = evt.scheduledStartAt;
     if (!start) return;
+    const nowIso = new Date().toISOString();
 
     db.upsertEvent({
       id: evt.id,
@@ -74,8 +74,9 @@ export function createDiscordSync(params: {
       location: toLocation(evt),
       event_url: evt.url ?? null,
       recurrence_rule: toRecurrenceRuleJson(evt.recurrenceRule),
-      status: toStatus(evt),
-      updated_at: new Date().toISOString()
+      cancelled_at: null,
+      status: "CONFIRMED",
+      updated_at: nowIso
     });
   }
 
@@ -91,15 +92,15 @@ export function createDiscordSync(params: {
 
     // Reconcile deletes that happened while the bot was offline.
     const upcomingConfirmedIds = db.listUpcomingConfirmedEventIds(new Date().toISOString());
-    let cancelledCount = 0;
+    let removedCount = 0;
     for (const id of upcomingConfirmedIds) {
       if (!fetchedIds.has(id)) {
-        db.cancelEvent(id);
-        cancelledCount += 1;
+        db.deleteEvent(id);
+        removedCount += 1;
       }
     }
 
-    log(`[sync] resynced ${events.size} events, reconciled ${cancelledCount} missing upcoming events`);
+    log(`[sync] resynced ${events.size} events, removed ${removedCount} missing upcoming events`);
   }
 
   client.on("ready", async () => {
@@ -138,10 +139,7 @@ export function createDiscordSync(params: {
   client.on("guildScheduledEventDelete", async (evt) => {
     if (evt.guildId !== guildId) return;
     try {
-      // Option A: mark cancelled (better for calendar clients that cached UID)
-      db.cancelEvent(evt.id);
-      // Option B: delete entirely (uncomment if you prefer)
-      // db.deleteEvent(evt.id);
+      db.deleteEvent(evt.id);
       log(`[event] deleted ${evt.name} (${evt.id})`);
     } catch (err) {
       log(`[event] delete sync error ${evt.name} (${evt.id})`, err);

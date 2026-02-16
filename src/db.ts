@@ -11,6 +11,7 @@ export type StoredEvent = {
   location: string | null;
   event_url: string | null;
   recurrence_rule: string | null; // JSON payload from Discord recurrence_rule
+  cancelled_at: string | null; // ISO timestamp for first cancellation
   status: "CONFIRMED" | "CANCELLED";
   updated_at: string; // ISO
 };
@@ -32,6 +33,7 @@ export function openDb(dbPath: string) {
       location TEXT NULL,
       event_url TEXT NULL,
       recurrence_rule TEXT NULL,
+      cancelled_at TEXT NULL,
       status TEXT NOT NULL,
       updated_at TEXT NOT NULL
     );
@@ -47,10 +49,24 @@ export function openDb(dbPath: string) {
   if (!existingColumns.has("recurrence_rule")) {
     db.exec("ALTER TABLE events ADD COLUMN recurrence_rule TEXT NULL");
   }
+  if (!existingColumns.has("cancelled_at")) {
+    db.exec("ALTER TABLE events ADD COLUMN cancelled_at TEXT NULL");
+  }
+
+  // One-time cleanup migration:
+  // remove historical cancelled rows now that feed behavior is delete-on-cancel.
+  const schemaVersion = Number(db.pragma("user_version", { simple: true }));
+  const CANCELLED_ROWS_CLEANUP_VERSION = 1;
+  if (schemaVersion < CANCELLED_ROWS_CLEANUP_VERSION) {
+    db.exec(`
+      DELETE FROM events WHERE status='CANCELLED';
+      PRAGMA user_version = ${CANCELLED_ROWS_CLEANUP_VERSION};
+    `);
+  }
 
   const upsertStmt = db.prepare(`
-    INSERT INTO events (id, name, description, start_time, end_time, location, event_url, recurrence_rule, status, updated_at)
-    VALUES (@id, @name, @description, @start_time, @end_time, @location, @event_url, @recurrence_rule, @status, @updated_at)
+    INSERT INTO events (id, name, description, start_time, end_time, location, event_url, recurrence_rule, cancelled_at, status, updated_at)
+    VALUES (@id, @name, @description, @start_time, @end_time, @location, @event_url, @recurrence_rule, @cancelled_at, @status, @updated_at)
     ON CONFLICT(id) DO UPDATE SET
       name=excluded.name,
       description=excluded.description,
@@ -59,20 +75,20 @@ export function openDb(dbPath: string) {
       location=excluded.location,
       event_url=excluded.event_url,
       recurrence_rule=excluded.recurrence_rule,
+      cancelled_at=CASE
+        WHEN excluded.status='CANCELLED' THEN COALESCE(events.cancelled_at, excluded.cancelled_at)
+        ELSE NULL
+      END,
       status=excluded.status,
       updated_at=excluded.updated_at
-  `);
-
-  const cancelStmt = db.prepare(`
-    UPDATE events SET status='CANCELLED', updated_at=@updated_at WHERE id=@id
   `);
 
   const deleteStmt = db.prepare(`DELETE FROM events WHERE id=@id`);
 
   const listStmt = db.prepare(`
-    SELECT id, name, description, start_time, end_time, location, event_url, recurrence_rule, status, updated_at
+    SELECT id, name, description, start_time, end_time, location, event_url, recurrence_rule, cancelled_at, status, updated_at
     FROM events
-    WHERE status IN ('CONFIRMED','CANCELLED')
+    WHERE status='CONFIRMED'
     ORDER BY start_time ASC
   `);
 
@@ -87,9 +103,6 @@ export function openDb(dbPath: string) {
     raw: db,
     upsertEvent(e: StoredEvent) {
       upsertStmt.run(e);
-    },
-    cancelEvent(id: string) {
-      cancelStmt.run({ id, updated_at: new Date().toISOString() });
     },
     deleteEvent(id: string) {
       deleteStmt.run({ id });

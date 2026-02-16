@@ -19,6 +19,15 @@ It also avoids mixing data across servers.
 
 Multi-server support is a reasonable future extension. The core can be expanded later to store per-guild configs and expose separate feeds for multiple servers at the same time.
 
+## Why `ICS_TOKEN`?
+
+`ICS_TOKEN` is a simple access guard for the calendar feed.
+
+If `ICS_TOKEN` is not set, anyone with the URL can read `GET /discord.ics`.
+If `ICS_TOKEN` is set, requests must include `?token=YOUR_TOKEN`, otherwise the app returns `401 unauthorized`.
+
+It is not full user auth, just a lightweight shared-secret protection that is useful when you do not want a fully public feed URL.
+
 ## Requirements
 
 - Node.js 22+
@@ -77,7 +86,7 @@ npm start
 - `PORT` (default `8080`): HTTP port.
 - `DB_PATH` (default `/data/events.sqlite`): SQLite file path.
 - `CALENDAR_NAME` (default `Discord Scheduled Events`): calendar name in ICS.
-- `ICS_TOKEN` (optional): protects feed endpoint with a shared token.
+- `ICS_TOKEN` (optional): shared secret for feed access (`/discord.ics?token=...`), returns `401` if missing/wrong when enabled.
 
 ## Fly.io deployment
 
@@ -106,3 +115,31 @@ If `ICS_TOKEN` is enabled:
 ```text
 https://discord-events-ics.fly.dev/discord.ics?token=YOUR_TOKEN
 ```
+
+## Docker Compose (optional)
+
+If you just want to run it with Docker quickly, use the included `docker-compose.yml`.
+
+1. Create a `.env` file in the project root:
+
+```bash
+DISCORD_TOKEN=your_bot_token
+GUILD_ID=your_guild_id
+UID_DOMAIN=localhost
+CALENDAR_NAME=My Discord Events
+ICS_TOKEN=optional_shared_secret
+```
+
+2. Start:
+
+```bash
+docker compose up -d --build
+```
+
+3. Stop:
+
+```bash
+docker compose down
+```
+
+Compared to plain `docker run`, this is simpler because you do not need a long command with many `-e` and `-v` flags every time.

@@ -73,7 +73,7 @@ async function startDiscordWithRetry() {
       token: discordToken,
       guildId,
       db,
-      resyncMinutes: 15,
+      resyncMinutes: 30,
       log: console.log
     });
 

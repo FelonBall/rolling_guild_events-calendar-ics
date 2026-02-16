@@ -37,6 +37,7 @@ function formatUtc(dtIso: string): string {
 }
 
 type StoredRecurrenceRule = {
+  startTimestamp?: number | null;
   frequency: number;
   interval: number;
   byWeekday: number[] | null;
@@ -82,7 +83,7 @@ function toIcsWeekday(day: number): string | null {
   }
 }
 
-function toRrule(rule: StoredRecurrenceRule | null): string | null {
+function toRrule(rule: StoredRecurrenceRule | null, dtstartIso: string): string | null {
   if (!rule) return null;
 
   let freq: string | null = null;
@@ -106,8 +107,13 @@ function toRrule(rule: StoredRecurrenceRule | null): string | null {
   const parts: string[] = [`FREQ=${freq}`];
 
   if (rule.interval > 1) parts.push(`INTERVAL=${rule.interval}`);
-  if (rule.count && rule.count > 0) parts.push(`COUNT=${rule.count}`);
-  if (rule.endTimestamp) parts.push(`UNTIL=${formatUtc(new Date(rule.endTimestamp).toISOString())}`);
+  if (rule.count && rule.count > 1) parts.push(`COUNT=${rule.count}`);
+  if (rule.endTimestamp) {
+    const untilIso = new Date(rule.endTimestamp).toISOString();
+    if (rule.endTimestamp > Date.parse(dtstartIso)) {
+      parts.push(`UNTIL=${formatUtc(untilIso)}`);
+    }
+  }
 
   if (rule.byNWeekday?.length) {
     const byDay = rule.byNWeekday
@@ -153,9 +159,30 @@ export function buildIcs(params: {
   for (const e of events) {
     const uid = `${e.id}@${uidDomain}`;
     const dtstamp = formatUtc(e.updated_at);
-    const dtstart = formatUtc(e.start_time);
-    const dtend = e.end_time ? formatUtc(e.end_time) : null;
-    const rrule = toRrule(parseRecurrenceRule(e.recurrence_rule));
+    const parsedRule = parseRecurrenceRule(e.recurrence_rule);
+
+    const recurrenceStartIso =
+      parsedRule && typeof parsedRule.startTimestamp === "number"
+        ? new Date(parsedRule.startTimestamp).toISOString()
+        : null;
+    const effectiveStartIso = recurrenceStartIso ?? e.start_time;
+    const dtstart = formatUtc(effectiveStartIso);
+
+    let dtend: string | null = null;
+    if (e.end_time) {
+      if (recurrenceStartIso) {
+        const durationMs = Date.parse(e.end_time) - Date.parse(e.start_time);
+        if (Number.isFinite(durationMs) && durationMs > 0) {
+          dtend = formatUtc(new Date(Date.parse(recurrenceStartIso) + durationMs).toISOString());
+        } else {
+          dtend = formatUtc(e.end_time);
+        }
+      } else {
+        dtend = formatUtc(e.end_time);
+      }
+    }
+
+    const rrule = toRrule(parsedRule, effectiveStartIso);
 
     lines.push("BEGIN:VEVENT");
     lines.push(`UID:${uid}`);
@@ -167,11 +194,7 @@ export function buildIcs(params: {
     if (dtend) lines.push(`DTEND:${dtend}`);
     if (rrule) lines.push(`RRULE:${rrule}`);
 
-    if (e.status === "CANCELLED") {
-      lines.push("STATUS:CANCELLED");
-    } else {
-      lines.push("STATUS:CONFIRMED");
-    }
+    lines.push("STATUS:CONFIRMED");
 
     if (e.event_url) {
       lines.push(`URL:${icsEscape(e.event_url)}`);
